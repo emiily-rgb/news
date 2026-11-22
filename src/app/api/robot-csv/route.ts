@@ -178,7 +178,16 @@ export async function GET(req: Request) {
     : getFallbackStart()
 
   // 색인 지연 보완: 시작점을 OVERLAP_MS 만큼 앞으로 당겨 재수집
-  const cutoff = new Date(lastDownloadAt.getTime() - OVERLAP_MS)
+  // debug=true 에서만 ?since=(ISO 또는 YYYY-MM-DD, 날짜만 쓰면 KST 0시)로 시작점을 직접 지정해 과거 구간을 재현할 수 있다.
+  // debug 응답은 상태(기준 시각·링크)를 저장하지 않으므로 다음 실제 다운로드에는 영향이 없다.
+  const isDebug = url.searchParams.get('debug') === 'true'
+  const sinceParam = isDebug ? url.searchParams.get('since') : null
+  const sinceDate = sinceParam
+    ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(sinceParam) ? `${sinceParam}T00:00:00+09:00` : sinceParam)
+    : null
+  const cutoff = sinceDate && !isNaN(sinceDate.getTime())
+    ? sinceDate
+    : new Date(lastDownloadAt.getTime() - OVERLAP_MS)
   const cutoffEnd = now
 
   // 직전 다운로드에서 이미 내보낸 링크 (겹침 구간 중복 제거용)
@@ -275,7 +284,7 @@ export async function GET(req: Request) {
   console.log(`[robot-csv] Naver 수집 완료: ${articles.length}건`)
 
   // debug=true 이면 수집 결과 JSON으로 반환 (AI/저장 없이 수집량 확인용)
-  if (url.searchParams.get('debug') === 'true') {
+  if (isDebug) {
     const byKeyword: Record<string, number> = {}
     for (const a of articles) byKeyword[a.keyword] = (byKeyword[a.keyword] ?? 0) + 1
     return NextResponse.json({
@@ -286,7 +295,13 @@ export async function GET(req: Request) {
       rejected,
       byKeyword,
       window: { start: cutoff.toISOString(), end: cutoffEnd.toISOString() },
-      titles: articles.map(a => ({ date: a.pubDate.slice(0, 10), keyword: a.keyword, title: a.title })),
+      titles: articles.map(a => ({
+        date: a.pubDate.slice(0, 10),
+        keyword: a.keyword,
+        title: a.title,
+        description: a.description.slice(0, 200),
+        link: a.link,
+      })),
     })
   }
 
