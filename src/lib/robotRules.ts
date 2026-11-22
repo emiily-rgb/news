@@ -42,12 +42,11 @@ function has(text: string, word: string): boolean {
 
 const hasAny = (text: string, words: string[]) => words.some(w => has(text, w))
 
-// 네이버가 "마음 AI"처럼 띄어 검색해 무관한 기사가 대량으로 걸리는 이름 — 제목·요약문에 실제로 있어야 1번 기업 검색 결과로 인정한다
-const AMBIGUOUS_OWN_NAMES = ['마음AI', '페르소나AI']
-
+// 네이버는 "탑로보틱스"를 "탑"+"로보틱스"로, "마음AI"를 "마음"+"AI"로 나눠 찾아 무관한 기사가 대량으로 걸린다.
+// 1번 기업 검색 결과는 제목·요약문에 이름이 실제로 있을 때만 "본문 언급"으로 인정한다. (띄어 쓴 표기는 공백을 지우고 비교)
+// 본문에만 이름이 있어 요약문에 안 보이는 기사는 놓칠 수 있다.
 export function confirmOwnHit(keyword: string, title: string, description: string): boolean {
-  if (!AMBIGUOUS_OWN_NAMES.includes(keyword)) return true
-  return `${title} ${description}`.replace(/\s+/g, '').includes(keyword)
+  return `${title} ${description}`.replace(/\s+/g, '').includes(keyword.replace(/\s+/g, ''))
 }
 
 export type SearchKeyword ={ keyword: string; query: string; own: boolean }
