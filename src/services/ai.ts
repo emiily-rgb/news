@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { RawArticle } from './collector'
 import { Article, Sentiment, ImpactLevel, ArticleTag, EmergingSignals } from '@/types'
 
-const MODEL = 'claude-sonnet-4-5'
+const MODEL = 'claude-sonnet-5-5'
 const FILTER_MODEL = 'claude-haiku-4-5'
 
 // AI 응답 JSON을 최대한 안전하게 파싱
