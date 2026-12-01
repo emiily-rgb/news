@@ -5,6 +5,12 @@ import { Article, Sentiment, ImpactLevel, ArticleTag, EmergingSignals } from '@/
 const MODEL = 'claude-sonnet-5-5'
 const FILTER_MODEL = 'claude-haiku-4-5'
 
+// 응답 앞에 thinking 블록이 올 수 있으므로 첫 text 블록을 찾아 사용
+function firstText(content: Anthropic.ContentBlock[], fallback: string): string {
+  const block = content.find((b): b is Anthropic.TextBlock => b.type === 'text')
+  return block ? block.text : fallback
+}
+
 // AI 응답 JSON을 최대한 안전하게 파싱
 function robustJsonParse(text: string): Record<string, unknown> {
   const block = text.match(/\{[\s\S]*\}/)?.[0] ?? '{}'
@@ -109,7 +115,7 @@ async function filterBatch(batch: RawArticle[], offset: number): Promise<FilterR
     max_tokens: 4000,
     messages: [{ role: 'user', content: FILTER_PROMPT(lines) }],
   })
-  const text = response.content[0].type === 'text' ? response.content[0].text : ''
+  const text = firstText(response.content, '')
   console.log(`[filterBatch] AI 응답 앞부분:`, text.slice(0, 300))
   try {
     const parsed: FilterResult[] = JSON.parse(text.match(/\[[\s\S]*\]/)?.[0] ?? '[]')
@@ -232,17 +238,27 @@ export async function summarizeAndTranslate(
 ): Promise<Partial<Article>[]> {
   async function summarizeOne(article: typeof articles[0]): Promise<Partial<Article> | null> {
     const safeTitle = article.title.replace(/[\\"]/g, ' ').replace(/\s+/g, ' ').trim()
+    const pub = new Date(article.pubDate)
+    const pubDateKst = isNaN(pub.getTime())
+      ? '알 수 없음'
+      : pub.toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric' })
+    const cleanDesc = typeof article.description === 'string'
+      ? article.description.replace(/<[^>]+>/g, '').replace(/&[a-z]+;/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 500)
+      : ''
     const prompt = `당신은 화웨이 임원용 뉴스 브리핑 전문 에디터다.
 
 다음 기사를 분석하라.
 
 제목: ${safeTitle}
+기사 날짜: ${pubDateKst}
 매체: ${article.media}
 카테고리: ${article.finalCategory}
 태그: ${article.tag}
-영향도: ${article.impactLevel}
+영향도: ${article.impactLevel}${cleanDesc ? `\n기사 요약문: ${cleanDesc}` : ''}
 
 작성 기준:
+- 날짜·사실 원칙: 연도·월·일은 제목이나 기사 요약문에 명시된 경우에만 쓸 것. "내년", "올해", "하반기" 같은 상대 표현은 연도로 바꾸지 말고 원문 표현 그대로 쓸 것. 기사에 없는 일정·수치·사실을 추측해 덧붙이지 말 것.
+- 정보가 제목뿐이어도 제목에 드러난 사실만으로 담담하게 작성하고, "(제목 기반 추정)", "(基于标题推断)" 같은 괄호 주석·면책 문구는 붙이지 말 것.
 - KR Summary: 임원 관점에서 핵심만 정확히 2문장. 번호 없이 문장으로. 반드시 명사형 종결로 작성 (예: "~급증", "~발표", "~전망", "~강화"). 존댓말·반말 동사형 종결 금지.
 - CN Summary: KR Summary의 중국어 간체 번역. 직역 금지, 현지화.
 - title_zh: 기사 제목 중국어 간체 번역 (비즈니스 현지화)
@@ -262,11 +278,14 @@ export async function summarizeAndTranslate(
       try {
         const response = await getClient().messages.create({
           model: MODEL,
-          max_tokens: 1200,
+          max_tokens: 2000,
           messages: [{ role: 'user', content: prompt }],
         })
-        const text = response.content[0].type === 'text' ? response.content[0].text : '{}'
+        const text = firstText(response.content, '{}')
         const parsed = robustJsonParse(text)
+        if (!Array.isArray(parsed.summary_ko) || parsed.summary_ko.length === 0) {
+          throw new Error(`요약 비어 있음 (stop_reason=${response.stop_reason})`)
+        }
         return {
           title: article.title,
           title_zh: (parsed.title_zh as string) ?? '',
@@ -376,7 +395,7 @@ ${articleSummary}
       max_tokens: 3000,
       messages: [{ role: 'user', content: prompt }],
     })
-    const text = response.content[0].type === 'text' ? response.content[0].text : '{}'
+    const text = firstText(response.content, '{}')
 
     let parsed: Record<string, unknown> = {}
     try {
@@ -455,7 +474,7 @@ ${input.bodyText.trim()
     max_tokens: 1500,
     messages: [{ role: 'user', content: prompt }],
   })
-  const text = response.content[0].type === 'text' ? response.content[0].text : '{}'
+  const text = firstText(response.content, '{}')
 
   // JSON 블록 추출 후 파싱 (robust)
   let parsed: Record<string, unknown> = {}
