@@ -252,6 +252,8 @@ export async function GET(req: Request) {
             const description = stripHtml(item.description)
 
             if (!title || !link) continue
+            // 영문 기사 제외: 원제목(매체명 자르기 전)에 한글이 하나도 없으면 제외
+            if (!/[가-힣]/.test(stripHtml(item.title))) continue
 
             const pub = item.pubDate ? new Date(item.pubDate) : null
             if (!pub || isNaN(pub.getTime())) continue

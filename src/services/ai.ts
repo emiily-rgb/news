@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { RawArticle } from './collector'
+import { findUnsupportedYears, maskYears, yearFeedback } from '@/lib/yearCheck'
 import { Article, Sentiment, ImpactLevel, ArticleTag, EmergingSignals } from '@/types'
 
 const MODEL = 'claude-sonnet-5-5'
@@ -232,6 +233,19 @@ export async function filterArticles(
   return kept
 }
 
+function maskArticleYears(a: Partial<Article>, years: string[]): Partial<Article> {
+  if (years.length === 0) return a
+  const fix = (t: string) => maskYears(t, years)
+  return {
+    ...a,
+    title_zh: a.title_zh && fix(a.title_zh),
+    summary_ko: a.summary_ko?.map(fix),
+    summary_zh: a.summary_zh?.map(fix),
+    why_it_matters_ko: a.why_it_matters_ko && fix(a.why_it_matters_ko),
+    why_it_matters_zh: a.why_it_matters_zh && fix(a.why_it_matters_zh),
+  }
+}
+
 // ── 2단계: 요약 + 번역 + Why It Matters ──
 export async function summarizeAndTranslate(
   articles: (RawArticle & { mediaTier: number; sentiment: Sentiment; relevanceScore: number; finalCategory: string; tag: ArticleTag; impactLevel: ImpactLevel })[]
@@ -275,19 +289,23 @@ export async function summarizeAndTranslate(
   "why_it_matters_zh": "中文重要性"
 }`
 
+    const source = `${article.title}\n${cleanDesc}`
+    let feedback = ''
+    let masked: Partial<Article> | null = null // 연도 오류가 남은 응답 (재시도가 모두 실패할 때 사용)
+
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const response = await getClient().messages.create({
           model: MODEL,
           max_tokens: 2000,
-          messages: [{ role: 'user', content: prompt }],
+          messages: [{ role: 'user', content: prompt + feedback }],
         })
         const text = firstText(response.content, '{}')
         const parsed = robustJsonParse(text)
         if (!Array.isArray(parsed.summary_ko) || parsed.summary_ko.length === 0) {
           throw new Error(`요약 비어 있음 (stop_reason=${response.stop_reason})`)
         }
-        return {
+        const result: Partial<Article> = {
           title: article.title,
           title_zh: (parsed.title_zh as string) ?? '',
           media: article.media,
@@ -307,12 +325,18 @@ export async function summarizeAndTranslate(
           why_it_matters_zh: (parsed.why_it_matters_zh as string) ?? null,
           excluded: false,
         }
+        const badYears = findUnsupportedYears(source, [result.title_zh, result.summary_ko, result.summary_zh, result.why_it_matters_ko, result.why_it_matters_zh])
+        if (badYears.length === 0) return result
+        console.warn(`원문에 없는 연도 ${badYears.join(', ')} [시도 ${attempt}/3] [${article.title}]`)
+        masked = maskArticleYears(result, badYears)
+        feedback = yearFeedback(badYears)
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err)
         console.error(`요약 실패 [시도 ${attempt}/3] [${article.title}]:`, err)
         if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt))
       }
     }
+    if (masked) return masked
     console.error(`요약 최종 실패, 건너뜀: ${article.title}`)
     return null
   }
@@ -396,28 +420,29 @@ ${articleSummary}
   "tomorrow_watchlist": ["• 이슈1", "• 이슈2", "• 이슈3"]
 }`
 
-  try {
+  async function request(content: string): Promise<Record<string, unknown>> {
     const response = await getClient().messages.create({
       model: MODEL,
       max_tokens: 3000,
-      messages: [{ role: 'user', content: prompt }],
+      messages: [{ role: 'user', content }],
     })
-    const text = firstText(response.content, '{}')
+    return robustJsonParse(firstText(response.content, '{}'))
+  }
 
-    let parsed: Record<string, unknown> = {}
-    try {
-      parsed = robustJsonParse(text)
-    } catch (parseErr) {
-      console.error('[generateInsight] JSON 파싱 실패:', parseErr)
-      return {
-        ko: [], zh: [],
-        keyTakeaways: [], emergingSignals: { positive: [], risk: [] }, tomorrowWatchlist: [],
-      }
+  try {
+    let parsed = await request(prompt)
+    const check = () => findUnsupportedYears(articleSummary, [parsed.executive_summary_ko, parsed.executive_summary_zh])
+    let badYears = check()
+    if (badYears.length > 0) {
+      console.warn(`[generateInsight] 원문에 없는 연도 ${badYears.join(', ')} → 재시도`)
+      parsed = await request(prompt + yearFeedback(badYears))
+      badYears = check()
     }
+    const fix = (lines: unknown) => ((lines as string[]) ?? []).map(l => maskYears(l, badYears))
 
     return {
-      ko: (parsed.executive_summary_ko as string[]) ?? [],
-      zh: (parsed.executive_summary_zh as string[]) ?? [],
+      ko: fix(parsed.executive_summary_ko),
+      zh: fix(parsed.executive_summary_zh),
       keyTakeaways: [],
       emergingSignals: (parsed.emerging_signals as EmergingSignals) ?? { positive: [], risk: [] },
       tomorrowWatchlist: (parsed.tomorrow_watchlist as string[]) ?? [],
@@ -448,6 +473,8 @@ ${input.bodyText.trim()
   : '(본문 미수집 - 제목과 URL만으로 분석할 것)'
 }
 
+날짜·사실 원칙: 연도는 제목이나 본문에 명시된 경우에만 쓸 것. "내년", "올해" 같은 상대 표현은 연도로 바꾸지 말고 그대로 쓸 것. 기사에 없는 일정·수치·사실을 추측해 덧붙이지 말 것.
+
 판단 및 작성:
 1. category: "자사"(화웨이 직접) | "업계"(시장/경쟁사/AI/반도체) | "정책"(정부/규제) | "위기이슈"(보안위협/제재/해킹/스파이/정보유출)
    ※ 화웨이 Ascend(어센드) AI 반도체 관련 기사는 화웨이가 주인공이더라도 반드시 "업계"로 분류. 단순 언급·주요 내용 모두 "업계". (위기이슈·정책 우선순위는 유지)
@@ -476,34 +503,49 @@ ${input.bodyText.trim()
   "why_it_matters_zh": "重要性"
 }`
 
-  const response = await getClient().messages.create({
-    model: MODEL,
-    max_tokens: 1500,
-    messages: [{ role: 'user', content: prompt }],
-  })
-  const text = firstText(response.content, '{}')
+  async function request(content: string): Promise<Record<string, unknown>> {
+    const response = await getClient().messages.create({
+      model: MODEL,
+      max_tokens: 1500,
+      messages: [{ role: 'user', content }],
+    })
+    const text = firstText(response.content, '{}')
 
-  // JSON 블록 추출 후 파싱 (robust)
-  let parsed: Record<string, unknown> = {}
-  try {
-    const raw = text.match(/\{[\s\S]*\}/)?.[0] ?? '{}'
-    // 제어문자 제거
-    let jsonStr = raw.replace(/[\x00-\x1F\x7F]/g, m => '\n\r\t'.includes(m) ? m : ' ')
+    // JSON 블록 추출 후 파싱 (robust)
+    let parsed: Record<string, unknown> = {}
     try {
-      parsed = JSON.parse(jsonStr)
+      const raw = text.match(/\{[\s\S]*\}/)?.[0] ?? '{}'
+      // 제어문자 제거
+      let jsonStr = raw.replace(/[\x00-\x1F\x7F]/g, m => '\n\r\t'.includes(m) ? m : ' ')
+      try {
+        parsed = JSON.parse(jsonStr)
+      } catch {
+        // JSON 스트링 값 내부의 탈출 안 된 따옴표 수정 시도
+        jsonStr = jsonStr.replace(/"((?:[^"\\]|\\.)*)"/g, (_, inner) => {
+          const fixed = inner.replace(/(?<!\\)"/g, "'")
+          return `"${fixed}"`
+        })
+        parsed = JSON.parse(jsonStr)
+      }
     } catch {
-      // JSON 스트링 값 내부의 탈출 안 된 따옴표 수정 시도
-      jsonStr = jsonStr.replace(/"((?:[^"\\]|\\.)*)"/g, (_, inner) => {
-        const fixed = inner.replace(/(?<!\\)"/g, "'")
-        return `"${fixed}"`
-      })
-      parsed = JSON.parse(jsonStr)
+      console.error('[processManualArticle] JSON 파싱 최종 실패\n원문:', text.slice(0, 500))
     }
-  } catch {
-    console.error('[processManualArticle] JSON 파싱 최종 실패\n원문:', text.slice(0, 500))
+    return parsed
   }
 
-  return {
+  const source = `${input.title}\n${input.bodyText.slice(0, 3000)}`
+  const textFields = (p: Record<string, unknown>) => [p.title_zh, p.summary_ko, p.summary_zh, p.why_it_matters_ko, p.why_it_matters_zh]
+
+  let parsed = await request(prompt)
+  let badYears = findUnsupportedYears(source, textFields(parsed))
+  if (badYears.length > 0) {
+    console.warn(`[processManualArticle] 원문에 없는 연도 ${badYears.join(', ')} → 재시도`)
+    const retried = await request(prompt + yearFeedback(badYears))
+    if (Array.isArray(retried.summary_ko)) parsed = retried
+    badYears = findUnsupportedYears(source, textFields(parsed))
+  }
+
+  return maskArticleYears({
     title: input.title,
     title_zh: (parsed.title_zh as string) ?? '',
     media: input.media,
@@ -523,5 +565,5 @@ ${input.bodyText.trim()
     why_it_matters_zh: (parsed.why_it_matters_zh as string) ?? null,
     excluded: false,
     order_index: null,
-  }
+  }, badYears)
 }

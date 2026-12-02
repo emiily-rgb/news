@@ -338,5 +338,9 @@ export async function collectArticles(
   const bingResults = await Promise.all(BING_KEYWORDS.map(kw => searchBing(kw)))
 
   const naverResults = await Promise.all(NAVER_SEARCH_KEYWORDS.map(kw => searchNaver(kw)))
-  return [...googleResults, ...bingResults.flat(), ...naverResults.flat()]
+  // 영문(비한국어) 기사 제외: 제목에 한글이 하나도 없으면 제외 (필요한 외신은 화면에서 수동 추가)
+  const all = [...googleResults, ...bingResults.flat(), ...naverResults.flat()]
+  const korean = all.filter(a => /[가-힣]/.test(a.title))
+  console.log(`[수집] 영문 제목 ${all.length - korean.length}건 제외`)
+  return korean
 }
