@@ -484,6 +484,12 @@ export default function Home() {
               })()}
             </div>
           )}
+          {!running && runLog?.status === 'failed' && (
+            <div role="alert" className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">
+              <p className="font-semibold">뉴스 클리핑에 실패했습니다. 다시 시도해도 같으면 아래 오류 내용을 담당자에게 전달해 주세요.</p>
+              {runLog.error && <p className="mt-1 text-xs break-all">{runLog.error}</p>}
+            </div>
+          )}
         </div>
 
         {/* 최근 실행 이력 */}
@@ -514,7 +520,9 @@ export default function Home() {
                       )}
                       {isActive && <span className="text-[11px] text-accent font-medium">보는 중</span>}
                     </span>
-                    <span className="text-gray-500 text-xs tabular-nums">{r.total_after_filter}건</span>
+                    <span className={`text-xs tabular-nums ${r.status === 'failed' ? 'text-red-700 font-semibold' : 'text-gray-500'}`}>
+                      {r.status === 'failed' ? '실패' : `${r.total_after_filter}건`}
+                    </span>
                   </button>
                 )
               })}

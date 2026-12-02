@@ -29,7 +29,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ ru
       await processPipeline(runId, supabase, runData.raw_articles ?? [])
     } catch (err) {
       console.error('처리 오류:', err)
-      await supabase.from('run_logs').update({ status: 'failed' }).eq('id', runId)
+      const message = err instanceof Error ? err.message : String(err)
+      await supabase.from('run_logs').update({ status: 'failed', error: message.slice(0, 500) }).eq('id', runId)
     }
   })
 
@@ -45,7 +46,7 @@ async function processPipeline(
   raw: any[]
 ) {
   const setStep = (step: string) =>
-    supabase.from('run_logs').update({ current_step: step, status: 'running' }).eq('id', runId)
+    supabase.from('run_logs').update({ current_step: step, status: 'running', error: null }).eq('id', runId)
 
   const config = await getConfig()
 

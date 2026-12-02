@@ -236,6 +236,7 @@ export async function filterArticles(
 export async function summarizeAndTranslate(
   articles: (RawArticle & { mediaTier: number; sentiment: Sentiment; relevanceScore: number; finalCategory: string; tag: ArticleTag; impactLevel: ImpactLevel })[]
 ): Promise<Partial<Article>[]> {
+  let lastError = ''
   async function summarizeOne(article: typeof articles[0]): Promise<Partial<Article> | null> {
     const safeTitle = article.title.replace(/[\\"]/g, ' ').replace(/\s+/g, ' ').trim()
     const pub = new Date(article.pubDate)
@@ -307,6 +308,7 @@ export async function summarizeAndTranslate(
           excluded: false,
         }
       } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err)
         console.error(`요약 실패 [시도 ${attempt}/3] [${article.title}]:`, err)
         if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt))
       }
@@ -322,6 +324,11 @@ export async function summarizeAndTranslate(
     const batch = articles.slice(i, i + CONCURRENCY)
     const batchResults = await Promise.all(batch.map(summarizeOne))
     results.push(...batchResults.filter((r): r is Partial<Article> => r !== null))
+  }
+
+  // 한 건도 요약되지 않았으면 모델 종료·API 장애로 보고 run을 실패 처리 (0건 '완료'로 묻히지 않게)
+  if (articles.length > 0 && results.length === 0) {
+    throw new Error(`요약 전부 실패 (${articles.length}건): ${lastError.slice(0, 300)}`)
   }
 
   return results
