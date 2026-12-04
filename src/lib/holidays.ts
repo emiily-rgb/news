@@ -34,3 +34,11 @@ export const HOLIDAYS: ReadonlySet<string> = new Set([
   '2027-10-09', '2027-10-11', // 한글날, 대체
   '2027-12-25', '2027-12-27', // 성탄절, 대체
 ])
+
+// KST 기준 주말·공휴일 여부
+export function isNonWorkingDay(date: Date): boolean {
+  const kstDate = date.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' })
+  if (HOLIDAYS.has(kstDate)) return true
+  const dow = new Date(kstDate + 'T09:00:00+09:00').getUTCDay()
+  return dow === 0 || dow === 6
+}

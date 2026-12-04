@@ -45,6 +45,10 @@ export async function POST(req: NextRequest) {
       supabase.from('articles').select('*').eq('run_id', runId).order('order_index'),
       supabase.from('configs').select('value').eq('key', 'main').single(),
     ])
+    // 화면을 열어 둔 사이 새 초안에 합쳐졌으면 빈 메일이 나가지 않게 막는다
+    if (runLog?.status === 'merged') {
+      return NextResponse.json({ error: '새 기사가 더해진 초안이 있습니다. 화면을 새로고침한 뒤 다시 확인해 발송해 주세요.' }, { status: 409 })
+    }
     if (runLog && articles) {
       const mediaDisplay = (configRow?.value as { media_display?: Record<string, string> } | undefined)?.media_display ?? {}
       html = buildEmailHtml(articles as Article[], runLog as RunLog, mediaDisplay)

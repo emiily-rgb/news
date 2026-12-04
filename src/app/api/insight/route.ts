@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const { runId, insight_ko, insight_zh } = await req.json()
   const supabase = createServiceClient()
-  await supabase.from('run_logs').update({ insight_ko, insight_zh }).eq('id', runId)
+  // 직접 고친 하이라이트는 insight_generated_at을 비워, 다음 누적 때 자동으로 덮어쓰지 않는다
+  await supabase.from('run_logs').update({ insight_ko, insight_zh, insight_generated_at: null }).eq('id', runId)
   return NextResponse.json({ ok: true })
 }

@@ -407,6 +407,7 @@ export default function Home() {
               {runLog && (
                 <p className="text-xs text-gray-500 mt-1 tabular-nums">
                   {new Date(runLog.run_at).toLocaleString('ko-KR')} · 수집 {runLog.total_collected}건 → 선택 {runLog.total_after_filter}건
+                  {runLog.status === 'completed' && !runLog.sent_at && ' · 발송 전 초안 (새 기사가 계속 쌓임)'}
                 </p>
               )}
             </div>

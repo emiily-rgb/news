@@ -108,7 +108,9 @@ export default function ManualArticleModal({ runId, onAdded, onClose }: Props) {
       body: JSON.stringify({ urls: submitUrls, forceCategory: category }),
     })
     const data = await res.json()
-    const apiResults: Result[] = data.results ?? []
+    const apiResults: Result[] = res.ok
+      ? data.results ?? []
+      : submitUrls.map(url => ({ url, status: 'error' as const, error: data.error ?? '추가에 실패했습니다.' }))
     setResults(apiResults)
     setProcessing(false)
 

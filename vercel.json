@@ -4,6 +4,8 @@
   },
   "crons": [
 { "path": "/api/huawei-csv/holiday-alert", "schedule": "0 1 * * 1-5" },
-{ "path": "/api/media-domains/weekly-report", "schedule": "0 23 * * 0" }
+{ "path": "/api/media-domains/weekly-report", "schedule": "0 23 * * 0" },
+{ "path": "/api/cron/collect", "schedule": "0 21 * * *" },
+{ "path": "/api/cron/process", "schedule": "0 22 * * *" }
   ]
 }

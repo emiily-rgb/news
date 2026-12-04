@@ -257,7 +257,8 @@ function cleanArticle(a: Partial<Article>, years: string[]): Partial<Article> {
 // 같은 이슈의 중복을 걸러내고 담당자의 선택 경향을 반영한다. 실패하면 null → 호출부에서 규칙 선정으로 대체.
 export async function selectByEditor<T extends { title: string; media: string; finalCategory: string; tag: ArticleTag }>(
   candidates: T[],
-  preference: string
+  preference: string,
+  { max = 25, included = [] }: { max?: number; included?: string[] } = {}
 ): Promise<T[] | null> {
   if (candidates.length === 0) return null
   const lines = candidates.map((a, i) => `[${i}] (${a.finalCategory}/${a.tag}) ${a.title} | ${a.media}`).join('\n')
@@ -267,12 +268,12 @@ ${preference}
 
 [오늘의 후보]
 ${lines}
-
-위 후보에서 오늘 브리핑에 올릴 기사 20~25건을 중요한 순서로 고를 것.
+${included.length ? `\n[이미 초안에 담긴 기사 — 같은 이슈는 다시 고르지 말 것]\n${included.slice(0, 80).map(t => `- ${t}`).join('\n')}\n` : ''}
+위 후보에서 브리핑에 올릴 가치가 있는 기사를 중요한 순서로 최대 ${max}건 고를 것. 건수를 채우려고 중요하지 않은 기사를 넣지 말 것.
 - 같은 이슈를 다룬 기사는 매체가 달라도 가장 충실한 1건만.
 - 주가·증시·증권사 전망이 중심인 기사는 고르지 말 것.
 - 화웨이(자사) 기사는 중복 이슈를 뺀 나머지를 우선 포함.
-- 정부 정책 기사는 산업 영향이 큰 것 위주로 3~6건.
+- 정부 정책 기사는 산업 영향이 큰 것 위주로 최대 6건.
 - 담당자 선호가 있으면 그 주제 비중을 따를 것.
 응답은 후보 번호의 JSON 배열만. 예: [3,10,1]`
 
@@ -282,11 +283,12 @@ ${lines}
       max_tokens: 8000,
       messages: [{ role: 'user', content: prompt }],
     })
-    const numbers: number[] = JSON.parse(firstText(response.content, '').match(/\[[\d,\s]*\]/)?.[0] ?? '[]')
-    const picked = [...new Set(numbers)].map(i => candidates[i]).filter(Boolean).slice(0, 30)
-    // 후보가 충분한데 너무 적게 골랐으면 응답 이상으로 본다
-    if (picked.length < Math.min(10, candidates.length)) {
-      console.warn(`[편집장] 선정 ${picked.length}건 → 규칙 선정으로 대체`)
+    const answer = firstText(response.content, '').match(/\[[\d,\s]*\]/)?.[0]
+    const numbers: number[] = JSON.parse(answer ?? '[]')
+    const picked = [...new Set(numbers)].map(i => candidates[i]).filter(Boolean).slice(0, max)
+    // 응답에서 목록을 못 읽었거나, 처음 만드는 초안인데 후보가 많은데도 하나도 안 골랐으면 응답 이상으로 본다
+    if (!answer || (picked.length === 0 && included.length === 0 && candidates.length >= 10)) {
+      console.warn('[편집장] 선정 결과 없음 → 규칙 선정으로 대체')
       return null
     }
     return picked

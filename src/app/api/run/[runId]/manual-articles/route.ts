@@ -87,6 +87,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ run
 
   const supabase = createServiceClient()
 
+  const { data: target } = await supabase.from('run_logs').select('status').eq('id', runId).single()
+  if (target?.status === 'merged') {
+    return NextResponse.json({ error: '새 기사가 더해진 초안이 있습니다. 화면을 새로고침한 뒤 다시 추가해 주세요.' }, { status: 409 })
+  }
+
   // 현재 run에 몇 번째 기사까지 있는지 확인 (order_index 이어받기)
   const { data: existing } = await supabase
     .from('articles')

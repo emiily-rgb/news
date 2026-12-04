@@ -6,13 +6,15 @@ import type { Role } from '@/types'
 const CRON_PATHS = new Set([
   '/api/huawei-csv/holiday-alert',
   '/api/media-domains/weekly-report',
+  '/api/cron/collect',
+  '/api/cron/process',
 ])
 
 // 화면에서 관리자에게만 보이는 동작. 여기 없는 API는 로그인한 사용자(관리자·컨텐츠 관리자) 모두 가능.
 const ADMIN_ONLY: { methods?: string[]; path: RegExp }[] = [
   { methods: ['PUT'], path: /^\/api\/config$/ },                          // 설정 저장
   { path: /^\/api\/sender-info$/ },                                       // 설정 화면의 발신자 정보
-  { path: /^\/api\/run$/ },                                               // 뉴스 수집 시작 (GET도 수집을 실행)
+  { path: /^\/api\/run$/ },                                               // 뉴스 수집 시작
   { methods: ['POST'], path: /^\/api\/run\/[^/]+\/(process|reprocess)$/ },
   { methods: ['POST'], path: /^\/api\/articles\/[^/]+\/reprocess$/ },     // 요약 재생성
   { methods: ['POST'], path: /^\/api\/send-email$/ },                     // 발송

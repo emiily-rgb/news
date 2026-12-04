@@ -68,7 +68,7 @@ export interface RunLog {
   id: string
   run_at: string
   run_by: string
-  status: 'running' | 'completed' | 'failed'
+  status: 'running' | 'collected' | 'completed' | 'failed' | 'merged'
   total_collected: number
   total_after_filter: number
   insight_ko: string[]        // Executive Summary (KR)
