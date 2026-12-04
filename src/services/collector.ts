@@ -19,7 +19,8 @@ export interface RawArticle {
 }
 
 function normalizeTitle(title: string): string {
-  return title.replace(/[\s\W]/g, '').toLowerCase()
+  // 글자·숫자만 남김. \W를 쓰면 한글이 모두 지워져 서로 다른 기사가 중복 처리되므로 유니코드 기준 사용
+  return title.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
 }
 
 // 제목 끝 매체명 제거: "제목 - 매체명", "제목 | 매체명", "제목 (매체명)", "제목 [매체명]"
@@ -77,6 +78,8 @@ const SEARCH_KEYWORDS = [
   // Policy
   '수출통제', '미국 제재', '반도체 규제', '삼성전자 반도체',
   '과기정통부', 'ICT 정책', '디지털 전략', '정보통신 정책',
+  // 담당자가 자주 직접 추가하던 통신 분야
+  'AI-RAN', '에릭슨', '노키아', '위성통신', '전파법',
   // 대중 장비 규제
   '중국 장비', '화웨이 장비 교체', '공급망 보안',
   // 반도체 경쟁
@@ -127,6 +130,8 @@ const NAVER_SEARCH_KEYWORDS = [
   // Policy
   '반도체 정책', '대중국 규제', 'AI 정책', '반도체 공급망',
   '과기정통부 정책', 'ICT 정책', '정보통신 전략', '디지털 정책',
+  // 담당자가 자주 직접 추가하던 통신 분야
+  '6G', '5G SA', 'AI-RAN', '에릭슨', '노키아', '위성통신', '전파법',
   // 대중 장비 규제
   '중국 통신장비 규제', '나토 중국 장비', '공급망 보안 정책',
   // 반도체 경쟁
@@ -138,6 +143,8 @@ const NAVER_SEARCH_KEYWORDS = [
   // 한중 관계
   '한중 경제 관계', '중국 기업 제재', '대중 외교 정책',
 ]
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 function getMediaFromUrl(url: string): string | null {
   try {
@@ -279,18 +286,26 @@ export async function collectArticles(
     const articles: RawArticle[] = []
     try {
       const q = encodeURIComponent(keyword)
-      const url = `https://openapi.naver.com/v1/search/news.json?query=${q}&display=100&sort=date`
-      const res = await Promise.race([
-        fetch(url, {
-          headers: {
-            'X-Naver-Client-Id': clientId,
-            'X-Naver-Client-Secret': clientSecret,
-          },
-        }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 10000)),
-      ]) as Response
+      // 자사 검색어는 깊게, 나머지는 최신 30건 (검색어가 많아 분석 시간·비용이 늘지 않게)
+      const display = /화웨이|Huawei/i.test(keyword) ? 100 : 30
+      const url = `https://openapi.naver.com/v1/search/news.json?query=${q}&display=${display}&sort=date`
+      const request = () => fetch(url, {
+        headers: {
+          'X-Naver-Client-Id': clientId,
+          'X-Naver-Client-Secret': clientSecret,
+        },
+        signal: AbortSignal.timeout(10000),
+      })
+      let res = await request()
+      for (let attempt = 1; res.status === 429 && attempt <= 3; attempt++) {
+        await sleep(500 * attempt)
+        res = await request()
+      }
 
-      if (!res.ok) return []
+      if (!res.ok) {
+        console.warn(`[네이버] '${keyword}' 검색 실패: HTTP ${res.status}`)
+        return []
+      }
       const data = await res.json() as { items: Array<{ title: string; link: string; originallink: string; pubDate: string; description: string }> }
 
       for (const item of data.items ?? []) {
@@ -337,7 +352,14 @@ export async function collectArticles(
   const BING_KEYWORDS = ['화웨이', 'Huawei']
   const bingResults = await Promise.all(BING_KEYWORDS.map(kw => searchBing(kw)))
 
-  const naverResults = await Promise.all(NAVER_SEARCH_KEYWORDS.map(kw => searchNaver(kw)))
+  // 네이버: 한꺼번에 요청하면 초당 호출 제한(429)에 걸리므로 5개씩 간격을 두고 실행
+  const NAVER_BATCH = 5
+  const naverResults: RawArticle[][] = []
+  for (let i = 0; i < NAVER_SEARCH_KEYWORDS.length; i += NAVER_BATCH) {
+    naverResults.push(...await Promise.all(NAVER_SEARCH_KEYWORDS.slice(i, i + NAVER_BATCH).map(kw => searchNaver(kw))))
+    await sleep(600)
+  }
+  console.log(`[수집] 네이버 ${naverResults.flat().length}건 (검색어 ${NAVER_SEARCH_KEYWORDS.length}개 중 결과 있음 ${naverResults.filter(r => r.length > 0).length}개)`)
   // 영문(비한국어) 기사 제외: 제목에 한글이 하나도 없으면 제외 (필요한 외신은 화면에서 수동 추가)
   const all = [...googleResults, ...bingResults.flat(), ...naverResults.flat()]
   const korean = all.filter(a => /[가-힣]/.test(a.title))

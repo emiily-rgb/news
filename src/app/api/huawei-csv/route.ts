@@ -61,14 +61,16 @@ function stripHtml(str: string): string {
 // 제목 끝 매체명 제거: "제목 - 매체명", "제목 | 매체명", "제목 (매체명)", "제목 [매체명]"
 function stripMediaSuffix(title: string): string {
   return title
-    .replace(/\s*[-–|]\s*[^\-–|[\]()\n]{1,30}$/, '')
+    // 앞뒤에 공백이 있는 구분 기호만 매체명 구분으로 본다 ("K-휴머노이드", "5G-A" 보존)
+    .replace(/\s+[-–|]\s+[^\-–|[\]()\n]{1,30}$/, '')
     .replace(/\s*[\[(][^\]\)]{1,30}[\])]\s*$/, '')
     .trim()
 }
 
 // 출처(구글/네이버/빙)가 달라도 같은 기사를 잡아내기 위한 정규화된 제목 중복 제거 키
 function dedupKey(title: string): string {
-  return title.replace(/[\s\W]/g, '').toLowerCase()
+  // 글자·숫자만 남김. \W를 쓰면 한글이 모두 지워져 다른 기사가 중복으로 빠지므로 유니코드 기준 사용
+  return title.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
 }
 
 // 영문(비한국어) 기사 제외용: 제목에 한글이 하나도 없으면 영문 기사로 본다.

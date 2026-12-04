@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { RawArticle } from './collector'
 import { findUnsupportedYears, maskYears, yearFeedback } from '@/lib/yearCheck'
+import { isStockNews } from '@/lib/stockNews'
 import { Article, Sentiment, ImpactLevel, ArticleTag, EmergingSignals } from '@/types'
 
 const MODEL = 'claude-sonnet-5-5'
@@ -51,12 +52,12 @@ function normalizeTag(raw: unknown): ArticleTag {
   return 'AI'
 }
 
-function getClient() {
-  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+function getClient(maxRetries = 2) {
+  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries })
 }
 
 // ── 1단계: 필터링 + 카테고리 분류 + 태그/영향도 판단 ──
-const FILTER_PROMPT = (lines: string) => `당신은 화웨이 임원용 뉴스 클리핑 에디터다.
+const FILTER_PROMPT = (lines: string, preference: string) => `당신은 화웨이 임원용 뉴스 클리핑 에디터다.
 
 아래 기사 목록을 분석하여 JSON 배열로 응답하라.
 
@@ -95,13 +96,13 @@ ${lines}
 6. relevance_score: 0.0~1.0
 
 동일 이슈가 여러 기사면 가장 신뢰도 높은 1건만 relevant:true
-
+${preference ? `\n${preference}\n` : ''}
 응답 형식 (JSON 배열만, 다른 텍스트 없이):
 [{"index":0,"relevant":true,"category":"자사","tag":"AI","impact_level":"HIGH","sentiment":"positive","relevance_score":0.9},...]`
 
 type FilterResult = { index: number; relevant: boolean; category: string; tag: ArticleTag; impact_level: ImpactLevel; sentiment: Sentiment; relevance_score: number }
 
-async function filterBatch(batch: RawArticle[], offset: number): Promise<FilterResult[]> {
+async function filterBatch(batch: RawArticle[], offset: number, preference: string): Promise<FilterResult[]> {
   const lines = batch.map((a, i) => {
     const desc = (a as any).description
     const cleanDesc = typeof desc === 'string'
@@ -111,10 +112,10 @@ async function filterBatch(batch: RawArticle[], offset: number): Promise<FilterR
     return `[${offset + i}] 제목: "${a.title}" | 매체: ${a.media} | 검색키워드: ${a.keyword}${descPart}`
   }).join('\n')
   console.log(`[filterBatch] offset=${offset}, batch=${batch.length}건`)
-  const response = await getClient().messages.create({
+  const response = await getClient(5).messages.create({
     model: FILTER_MODEL,
     max_tokens: 4000,
-    messages: [{ role: 'user', content: FILTER_PROMPT(lines) }],
+    messages: [{ role: 'user', content: FILTER_PROMPT(lines, preference) }],
   })
   const text = firstText(response.content, '')
   console.log(`[filterBatch] AI 응답 앞부분:`, text.slice(0, 300))
@@ -152,20 +153,25 @@ async function filterBatch(batch: RawArticle[], offset: number): Promise<FilterR
 
 export async function filterArticles(
   articles: RawArticle[],
-  mediaTiers: Record<string, number>
+  mediaTiers: Record<string, number>,
+  preference = '' // 발송 이력 기반 담당자 선호 (lib/preference.ts)
 ): Promise<(RawArticle & { mediaTier: number; sentiment: Sentiment; relevanceScore: number; finalCategory: string; tag: ArticleTag; impactLevel: ImpactLevel })[]> {
+  // 증권 시황 기사는 AI에 보내기 전에 제목으로 제외 (화웨이가 제목에 있으면 유지)
+  const before = articles.length
+  articles = articles.filter(a => /화웨이|Huawei/i.test(a.title) || !isStockNews(a.title))
+  console.log(`[filterArticles] 증권 시황 ${before - articles.length}건 제외`)
   if (articles.length === 0) return []
 
-  // 30개씩 배치 처리 (토큰 한도 초과 방지), 5개 배치씩 병렬 실행 (전체 처리 시간 단축)
+  // 30개씩 배치 처리 (토큰 한도 초과 방지), 8개 배치씩 병렬 실행 (전체 처리 시간 단축)
   const BATCH_SIZE = 30
-  const BATCH_CONCURRENCY = 5
+  const BATCH_CONCURRENCY = 8
   const batches: RawArticle[][] = []
   for (let i = 0; i < articles.length; i += BATCH_SIZE) batches.push(articles.slice(i, i + BATCH_SIZE))
 
   const allResults: FilterResult[] = []
   for (let i = 0; i < batches.length; i += BATCH_CONCURRENCY) {
     const group = batches.slice(i, i + BATCH_CONCURRENCY)
-    const groupResults = await Promise.all(group.map((batch, j) => filterBatch(batch, (i + j) * BATCH_SIZE)))
+    const groupResults = await Promise.all(group.map((batch, j) => filterBatch(batch, (i + j) * BATCH_SIZE, preference)))
     allResults.push(...groupResults.flat())
   }
 
@@ -199,7 +205,7 @@ export async function filterArticles(
   // 배치 간 중복 이슈 클러스터링: 제목 유사도 기반으로 같은 이슈 묶기
   // 우선순위: A) mediaTier 낮을수록 우선 (1=최상위) → B) relevanceScore 높을수록 우선
   function titleTokens(title: string): Set<string> {
-    return new Set(title.replace(/[\s\W]/g, ' ').split(' ').filter(t => t.length >= 2))
+    return new Set(title.replace(/[^\p{L}\p{N}]/gu, ' ').split(' ').filter(t => t.length >= 2))
   }
 
   function isSameIssue(a: string, b: string): boolean {
@@ -243,6 +249,49 @@ function maskArticleYears(a: Partial<Article>, years: string[]): Partial<Article
     summary_zh: a.summary_zh?.map(fix),
     why_it_matters_ko: a.why_it_matters_ko && fix(a.why_it_matters_ko),
     why_it_matters_zh: a.why_it_matters_zh && fix(a.why_it_matters_zh),
+  }
+}
+
+// ── 선정: 편집장 AI가 후보 전체를 보고 발송 후보를 고른다 ──
+// 같은 이슈의 중복을 걸러내고 담당자의 선택 경향을 반영한다. 실패하면 null → 호출부에서 규칙 선정으로 대체.
+export async function selectByEditor<T extends { title: string; media: string; finalCategory: string; tag: ArticleTag }>(
+  candidates: T[],
+  preference: string
+): Promise<T[] | null> {
+  if (candidates.length === 0) return null
+  const lines = candidates.map((a, i) => `[${i}] (${a.finalCategory}/${a.tag}) ${a.title} | ${a.media}`).join('\n')
+  const prompt = `당신은 화웨이 임원용 뉴스 클리핑의 편집장이다.
+
+${preference}
+
+[오늘의 후보]
+${lines}
+
+위 후보에서 오늘 브리핑에 올릴 기사 20~25건을 중요한 순서로 고를 것.
+- 같은 이슈를 다룬 기사는 매체가 달라도 가장 충실한 1건만.
+- 주가·증시·증권사 전망이 중심인 기사는 고르지 말 것.
+- 화웨이(자사) 기사는 중복 이슈를 뺀 나머지를 우선 포함.
+- 정부 정책 기사는 산업 영향이 큰 것 위주로 3~6건.
+- 담당자 선호가 있으면 그 주제 비중을 따를 것.
+응답은 후보 번호의 JSON 배열만. 예: [3,10,1]`
+
+  try {
+    const response = await getClient().messages.create({
+      model: MODEL,
+      max_tokens: 8000,
+      messages: [{ role: 'user', content: prompt }],
+    })
+    const numbers: number[] = JSON.parse(firstText(response.content, '').match(/\[[\d,\s]*\]/)?.[0] ?? '[]')
+    const picked = [...new Set(numbers)].map(i => candidates[i]).filter(Boolean).slice(0, 30)
+    // 후보가 충분한데 너무 적게 골랐으면 응답 이상으로 본다
+    if (picked.length < Math.min(10, candidates.length)) {
+      console.warn(`[편집장] 선정 ${picked.length}건 → 규칙 선정으로 대체`)
+      return null
+    }
+    return picked
+  } catch (err) {
+    console.error('[편집장] 선정 실패 → 규칙 선정으로 대체:', err)
+    return null
   }
 }
 

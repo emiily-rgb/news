@@ -4,6 +4,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import type { MediaInfo } from '@/lib/domains'
 import { resolveMedia } from '@/lib/mediaResolver'
 import { buildSearchKeywords, confirmOwnHit, judgeTitle } from '@/lib/robotRules'
+import { HOLIDAYS } from '@/lib/holidays'
 
 export const maxDuration = 300
 
@@ -21,27 +22,13 @@ const LAST_LINKS_KEY = 'robot_csv_last_links'
 // 이미 직전 다운로드에 나온 기사는 LAST_LINKS_KEY로 제외하므로 중복 없음
 const OVERLAP_MS = 2 * 60 * 60 * 1000 // 2시간
 
-// 2026년 한국 공휴일 + 대체공휴일 (run/route.ts, huawei-csv/route.ts와 동일하게 유지)
-const HOLIDAYS_2026 = new Set([
-  '2026-01-01',
-  '2026-01-28', '2026-01-29', '2026-01-30',
-  '2026-03-01', '2026-03-02',
-  '2026-05-05', '2026-05-25',
-  '2026-06-03',
-  '2026-07-17',
-  '2026-08-15',
-  '2026-09-24', '2026-09-25', '2026-09-26',
-  '2026-10-03', '2026-10-09',
-  '2026-12-25',
-])
-
 function getKstDateStr(date: Date): string {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' })
 }
 
 function isNonWorkingDay(date: Date): boolean {
   const kstDate = getKstDateStr(date)
-  if (HOLIDAYS_2026.has(kstDate)) return true
+  if (HOLIDAYS.has(kstDate)) return true
   const dow = new Date(kstDate + 'T09:00:00+09:00').getUTCDay()
   return dow === 0 || dow === 6
 }
@@ -70,13 +57,15 @@ function stripHtml(str: string): string {
 // 제목 끝 매체명 제거: "제목 - 매체명", "제목 | 매체명", "제목 (매체명)", "제목 [매체명]"
 function stripMediaSuffix(title: string): string {
   return title
-    .replace(/\s*[-–|]\s*[^\-–|[\]()\n]{1,30}$/, '')
+    // 앞뒤에 공백이 있는 구분 기호만 매체명 구분으로 본다 ("K-휴머노이드", "5G-A" 보존)
+    .replace(/\s+[-–|]\s+[^\-–|[\]()\n]{1,30}$/, '')
     .replace(/\s*[\[(][^\]\)]{1,30}[\])]\s*$/, '')
     .trim()
 }
 
 function dedupKey(title: string): string {
-  return title.replace(/[\s\W]/g, '').toLowerCase()
+  // 글자·숫자만 남김. \W를 쓰면 한글이 모두 지워져 다른 기사가 중복으로 빠지므로 유니코드 기준 사용
+  return title.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
 }
 
 function toCsvRow(cells: string[]): string {

@@ -34,7 +34,12 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const { id } = await params
   const supabase = createServiceClient()
 
-  const { error } = await supabase.from('articles').delete().eq('id', id)
+  // 완전 삭제하지 않고 숨김 처리: "담당자가 버린 기사"를 다음 선정에 참고하기 위해 남긴다.
+  // excluded=true라 메일·하이라이트에서 빠지고, excluded_by='deleted'라 화면에도 나오지 않는다.
+  const { error } = await supabase
+    .from('articles')
+    .update({ excluded: true, excluded_by: 'deleted', excluded_at: new Date().toISOString() })
+    .eq('id', id)
   if (error) {
     console.error('[DELETE /api/articles/:id]', error.message)
     return NextResponse.json({ error: error.message }, { status: 500 })

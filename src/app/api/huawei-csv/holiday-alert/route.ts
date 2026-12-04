@@ -1,32 +1,19 @@
 import { NextResponse } from 'next/server'
 import nodemailer from 'nodemailer'
-
-// 2026년 한국 공휴일 + 대체공휴일
-const HOLIDAYS_2026 = new Set([
-  '2026-01-01',
-  '2026-01-28', '2026-01-29', '2026-01-30',
-  '2026-03-01', '2026-03-02',
-  '2026-05-05', '2026-05-25',
-  '2026-06-03',
-  '2026-07-17',
-  '2026-08-15',
-  '2026-09-24', '2026-09-25', '2026-09-26',
-  '2026-10-03', '2026-10-09',
-  '2026-12-25',
-])
+import { HOLIDAYS } from '@/lib/holidays'
 
 function getKstDateStr(date: Date): string {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' })
 }
 
 function isNonWorkingDay(dateStr: string): boolean {
-  if (HOLIDAYS_2026.has(dateStr)) return true
+  if (HOLIDAYS.has(dateStr)) return true
   const dow = new Date(dateStr + 'T09:00:00+09:00').getUTCDay()
   return dow === 0 || dow === 6
 }
 
 function isPublicHoliday(dateStr: string): boolean {
-  return HOLIDAYS_2026.has(dateStr)
+  return HOLIDAYS.has(dateStr)
 }
 
 function addDays(dateStr: string, n: number): string {

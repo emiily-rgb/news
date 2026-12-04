@@ -1,6 +1,8 @@
 // 로봇 풀리스트 수집 기준 1단계: 검색 키워드 + "제목" 기준 포함·제외 조건.
 // (기업 구분/매칭 키워드 표기, 본문 의미 판단, 유사 기사 묶기는 이 모듈의 범위가 아니다.)
 
+import { isStockNews } from './stockNews'
+
 // 1. 무조건 수집 — 검색에 걸렸으면 제목·본문 어디든 언급된 것으로 보고 유지한다 (본문은 볼 수 없음)
 const OWN_NAMES = [
   '화인로보틱스', '애지봇', '유니트리', '유비테크', '갤봇', '아이엘로보틱스', '뉴로메카', '로브로스',
@@ -72,7 +74,7 @@ export type Verdict = { keep: boolean; reason: string }
  */
 export function judgeTitle(title: string, matchedOwn: boolean): Verdict {
   const ownInTitle = hasAny(title, OWN_NAMES)
-  const excluded = hasAny(title, EXCLUDE_WORDS) || EXCLUDE_PATTERNS.some(p => p.test(title))
+  const excluded = hasAny(title, EXCLUDE_WORDS) || EXCLUDE_PATTERNS.some(p => p.test(title)) || isStockNews(title)
   if (excluded && !ownInTitle) return { keep: false, reason: '제외 단어' }
 
   if (ownInTitle || matchedOwn) return { keep: true, reason: '1번 기업' }

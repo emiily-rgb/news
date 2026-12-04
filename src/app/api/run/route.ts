@@ -3,20 +3,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { getConfig } from '@/lib/config'
 import { collectArticles } from '@/services/collector'
 import { v4 as uuidv4 } from 'uuid'
-
-// 2026년 한국 공휴일 + 대체공휴일 (YYYY-MM-DD, KST)
-const HOLIDAYS_2026 = new Set([
-  '2026-01-01',
-  '2026-01-28', '2026-01-29', '2026-01-30',
-  '2026-03-01', '2026-03-02',
-  '2026-05-05', '2026-05-25',
-  '2026-06-03',
-  '2026-07-17',
-  '2026-08-15',
-  '2026-09-24', '2026-09-25', '2026-09-26',
-  '2026-10-03', '2026-10-09',
-  '2026-12-25',
-])
+import { HOLIDAYS } from '@/lib/holidays'
 
 function getKstDateStr(date: Date): string {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' })
@@ -24,7 +11,7 @@ function getKstDateStr(date: Date): string {
 
 function isNonWorkingDay(date: Date): boolean {
   const kstDate = getKstDateStr(date)
-  if (HOLIDAYS_2026.has(kstDate)) return true
+  if (HOLIDAYS.has(kstDate)) return true
   const dow = new Date(kstDate + 'T09:00:00+09:00').getUTCDay()
   return dow === 0 || dow === 6
 }
@@ -78,8 +65,9 @@ export async function POST(_req?: Request | NextResponse, _ctx?: unknown, extraD
 
   if (logError) return NextResponse.json({ error: 'DB 연결 실패' }, { status: 500 })
 
-  // 수집 기사 원본은 최신 run에만 보관 (이전 run은 정리)
-  await supabase.from('run_logs').update({ raw_articles: null }).neq('id', runId).not('raw_articles', 'is', null)
+  // 수집 기사 원본은 2주간 보관 (놓친 기사 분석용), 그보다 오래된 run은 정리
+  const keepFrom = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString()
+  await supabase.from('run_logs').update({ raw_articles: null }).lt('run_at', keepFrom).not('raw_articles', 'is', null)
 
   // 응답 후에도 계속 실행되도록 after() 사용
   after(async () => {
