@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { RawArticle } from './collector'
 import { findUnsupportedYears, maskYears, yearFeedback } from '@/lib/yearCheck'
+import { trimPeriod } from '@/lib/textStyle'
 import { isStockNews } from '@/lib/stockNews'
 import { Article, Sentiment, ImpactLevel, ArticleTag, EmergingSignals } from '@/types'
 
@@ -239,12 +240,12 @@ export async function filterArticles(
   return kept
 }
 
-function maskArticleYears(a: Partial<Article>, years: string[]): Partial<Article> {
-  if (years.length === 0) return a
-  const fix = (t: string) => maskYears(t, years)
+// 저장 전 마무리: 원문에 없는 연도는 비우고, 요약 문장 끝의 마침표는 지운다.
+function cleanArticle(a: Partial<Article>, years: string[]): Partial<Article> {
+  const fix = (t: string) => trimPeriod(maskYears(t, years))
   return {
     ...a,
-    title_zh: a.title_zh && fix(a.title_zh),
+    title_zh: a.title_zh && maskYears(a.title_zh, years),
     summary_ko: a.summary_ko?.map(fix),
     summary_zh: a.summary_zh?.map(fix),
     why_it_matters_ko: a.why_it_matters_ko && fix(a.why_it_matters_ko),
@@ -375,9 +376,9 @@ export async function summarizeAndTranslate(
           excluded: false,
         }
         const badYears = findUnsupportedYears(source, [result.title_zh, result.summary_ko, result.summary_zh, result.why_it_matters_ko, result.why_it_matters_zh])
-        if (badYears.length === 0) return result
+        if (badYears.length === 0) return cleanArticle(result, [])
         console.warn(`원문에 없는 연도 ${badYears.join(', ')} [시도 ${attempt}/3] [${article.title}]`)
-        masked = maskArticleYears(result, badYears)
+        masked = cleanArticle(result, badYears)
         feedback = yearFeedback(badYears)
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err)
@@ -487,7 +488,7 @@ ${articleSummary}
       parsed = await request(prompt + yearFeedback(badYears))
       badYears = check()
     }
-    const fix = (lines: unknown) => ((lines as string[]) ?? []).map(l => maskYears(l, badYears))
+    const fix = (lines: unknown) => ((lines as string[]) ?? []).map(l => trimPeriod(maskYears(l, badYears)))
 
     return {
       ko: fix(parsed.executive_summary_ko),
@@ -594,7 +595,7 @@ ${input.bodyText.trim()
     badYears = findUnsupportedYears(source, textFields(parsed))
   }
 
-  return maskArticleYears({
+  return cleanArticle({
     title: input.title,
     title_zh: (parsed.title_zh as string) ?? '',
     media: input.media,
